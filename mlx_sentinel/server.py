@@ -47,7 +47,10 @@ class Engine:
     def complete(self, messages: list[dict], max_tokens: int) -> tuple[str, KVStats, float]:
         normalized = [{"role": str(m.get("role", "user")), "content": str(m.get("content", ""))} for m in messages]
         try:
-            prompt = self.tokenizer.apply_chat_template(normalized, tokenize=False, add_generation_prompt=True, chat_template_kwargs={"reasoning_effort": "minimal"})
+            # GPT-OSS expects template controls as direct keyword arguments;
+            # nesting them under chat_template_kwargs silently leaves the
+            # default medium-reasoning mode enabled and exhausts short caps.
+            prompt = self.tokenizer.apply_chat_template(normalized, tokenize=False, add_generation_prompt=True, reasoning_effort="low")
         except (AttributeError, TypeError, ValueError):
             prompt = "\n".join(f"{m['role']}: {m['content']}" for m in normalized) + "\nassistant:"
         tokens = self.tokenizer.encode(prompt, add_special_tokens=True)
