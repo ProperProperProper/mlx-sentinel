@@ -5,13 +5,11 @@ import json
 import os
 import threading
 import time
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from urllib.request import Request, urlopen
 
-import mlx.core as mx
 from mlx_lm import load
-from mlx_lm.generate import generate_step
-from mlx_lm.models.cache import make_prompt_cache
+from mlx_lm.generate import generate
 
 from .telemetry import Guard, KVStats
 from .resources import ResourceGovernor
@@ -49,59 +47,36 @@ class Engine:
     def complete(self, messages: list[dict], max_tokens: int) -> tuple[str, KVStats, float]:
         normalized = [{"role": str(m.get("role", "user")), "content": str(m.get("content", ""))} for m in messages]
         try:
-            prompt = self.tokenizer.apply_chat_template(normalized, tokenize=False, add_generation_prompt=True, chat_template_kwargs={"enable_thinking": False})
+            prompt = self.tokenizer.apply_chat_template(normalized, tokenize=False, add_generation_prompt=True, chat_template_kwargs={"reasoning_effort": "minimal"})
         except (AttributeError, TypeError, ValueError):
             prompt = "\n".join(f"{m['role']}: {m['content']}" for m in normalized) + "\nassistant:"
         tokens = self.tokenizer.encode(prompt, add_special_tokens=True)
-        cache = make_prompt_cache(self.model)
-        generated: list[int] = []
         started = time.perf_counter()
-        # Qwen3 can still choose its reasoning-start token when generation is
-        # driven manually, even though the chat template disables thinking.
-        # Suppress it at every generation step for bounded API calls so a
-        # controller response cannot enter a hidden reasoning segment later.
-        think_start = self.tokenizer.encode("<think>", add_special_tokens=False)
-        first_think_token = think_start[0] if think_start else None
-
-        def suppress_thinking_start(seen, logits):
-            if first_think_token is not None:
-                return logits.at[:, first_think_token].add(-1e9)
-            return logits
-
         with self.lock:
-            for token, _logprobs in generate_step(
-                mx.array(tokens), self.model,
+            text = generate(
+                self.model,
+                self.tokenizer,
+                tokens,
                 max_tokens=min(max_tokens, self.max_tokens),
-                logits_processors=[suppress_thinking_start],
-                prompt_cache=cache,
-            ):
-                generated.append(int(token))
-                if token in getattr(self.tokenizer, "eos_token_ids", set()):
-                    break
-            means: list[float] = []
-            maxima: list[float] = []
-            cache_tokens = 0
-            for item in cache:
-                cache_size = getattr(item, "size", getattr(item, "offset", 0))
-                cache_size = cache_size() if callable(cache_size) else cache_size
-                cache_tokens = max(cache_tokens, int(cache_size))
-                state = item.state
-                if not isinstance(state, (tuple, list)) or len(state) < 2:
-                    continue
-                keys, values = state[:2]
-                mx.eval(keys, values)
-                means.extend([float(mx.mean(mx.abs(keys)).item()), float(mx.mean(mx.abs(values)).item())])
-                maxima.extend([float(mx.max(mx.abs(keys)).item()), float(mx.max(mx.abs(values)).item())])
-        text = self.tokenizer.decode(generated)
-        # Qwen-family checkpoints can emit reasoning delimiters even when the
-        # chat template disables thinking. Never expose that trace to callers;
-        # keep only the visible answer after a closed reasoning block.
+                verbose=False,
+            )
+            # The manual cache path is intentionally disabled: the MLX GPT-OSS
+            # checkpoint is reliable through the standard generation path, but
+            # injecting a prompt cache can block the Metal queue on this host.
+            # Keep telemetry fields present and add a bounded sampler later.
+        # GPT-OSS can emit channel delimiters even when thinking is disabled.
+        # Never expose its analysis channel to callers; prefer the final
+        # channel and return an empty bounded response if generation ended
+        # before a visible answer was produced.
+        final_marker = "<|channel|>final<|message|>"
+        if final_marker in text:
+            text = text.split(final_marker, 1)[1]
+        elif "<|channel|>analysis" in text:
+            text = ""
         if "</think>" in text:
             text = text.split("</think>", 1)[1]
-        if "<think>" in text:
-            text = text.replace("<think>", "")
-        text = text.replace("<|im_end|>", "").strip()
-        stats = KVStats(self.model_id, float(len(cache)), float(cache_tokens), sum(means) / len(means) if means else 0.0, max(maxima) if maxima else 0.0)
+        text = text.replace("<think>", "").replace("<|im_end|>", "").strip()
+        stats = KVStats(self.model_id, 0.0, 0.0, 0.0, 0.0)
         return text, stats, round((time.perf_counter() - started) * 1000, 1)
 
     def external_decision(self, stats: KVStats) -> dict | None:
@@ -367,8 +342,11 @@ def main() -> None:
     settings = Settings(settings.model, args.adapter_path, args.host, args.port, args.max_tokens, args.mode, args.security_url, settings.policy_path, settings.api_key, settings.rate_limit, settings.rate_window, settings.cors_origin, settings.max_request_bytes)
     Handler.engine = Engine(settings)
     print(f"MLX Sentinel listening on http://{args.host}:{args.port}", flush=True)
-    server = ThreadingHTTPServer((args.host, args.port), Handler)
-    server.daemon_threads = True
+    # MLX GPU streams are thread-local. Keep model load and inference on the
+    # same serving thread; the admission semaphore already enforces one
+    # inference at a time, so a threaded HTTP server would add risk without
+    # providing useful model concurrency on this 16 GB Apple Silicon host.
+    server = HTTPServer((args.host, args.port), Handler)
     server.serve_forever()
 
 

@@ -58,7 +58,7 @@ export MLX_SENTINEL_RATE_WINDOW=60
 
 ```sh
 python -m mlx_sentinel.server \
-  --model mlx-community/Qwen3-0.6B-4bit \
+  --model mlx-community/gpt-oss-20b-MXFP4-Q4 \
   --port 8081
 ```
 
@@ -67,7 +67,7 @@ Then call it with an OpenAI-compatible request:
 ```sh
 curl http://127.0.0.1:8081/v1/chat/completions \
   -H 'content-type: application/json' \
-  -d '{"model":"mlx-community/Qwen3-0.6B-4bit","messages":[{"role":"user","content":"Explain MLX KV caching"}],"max_tokens":128}'
+  -d '{"model":"mlx-community/gpt-oss-20b-MXFP4-Q4","messages":[{"role":"user","content":"Explain MLX KV caching"}],"max_tokens":128}'
 ```
 
 The response includes:
@@ -167,7 +167,7 @@ All settings can be provided as environment variables or overridden by the match
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `MLX_SENTINEL_MODEL` | `mlx-community/Qwen3-0.6B-4bit` | Local MLX model |
+| `MLX_SENTINEL_MODEL` | `mlx-community/gpt-oss-20b-MXFP4-Q4` | Local MLX model |
 | `MLX_SENTINEL_ADAPTER_PATH` | disabled | Optional validated MLX-LM LoRA/DoRA adapter directory |
 | `MLX_SENTINEL_HOST` | `127.0.0.1` | Bind address |
 | `MLX_SENTINEL_PORT` | `8081` | HTTP port |
@@ -198,11 +198,11 @@ the base weights. Train adapters offline from reviewed, chronological data and
 evaluate them on a held-out set before loading one into the service:
 
 ```sh
-python3 -m mlx_lm lora --model mlx-community/Qwen3-0.6B-4bit --train \
+python3 -m mlx_lm lora --model mlx-community/gpt-oss-20b-MXFP4-Q4 --train \
   --data /path/to/reviewed_dataset --fine-tune-type lora \
   --adapter-path /path/to/adapters/strategy-lab --iters 100
 MLX_SENTINEL_ADAPTER_PATH=/path/to/adapters/strategy-lab \
-  python3 -m mlx_sentinel.server --model mlx-community/Qwen3-0.6B-4bit \
+  python3 -m mlx_sentinel.server --model mlx-community/gpt-oss-20b-MXFP4-Q4 \
     --adapter-path /path/to/adapters/strategy-lab --mode guard
 ```
 
@@ -220,7 +220,7 @@ Use `MLX_SENTINEL_MODE=shadow` to calculate and journal decisions without enforc
 ```sh
 curl -X POST http://127.0.0.1:8081/api/replay \\
   -H 'content-type: application/json' \\
-  -d '{"mode":"shadow","events":[{"kv":{"model":"mlx-community/Qwen3-0.6B-4bit","pages":28,"cache_tokens":128,"mean_norm":1.2,"max_norm":4.1}}]}'
+  -d '{"mode":"shadow","events":[{"kv":{"model":"mlx-community/gpt-oss-20b-MXFP4-Q4","pages":28,"cache_tokens":128,"mean_norm":1.2,"max_norm":4.1}}]}'
 ```
 
 `/api/status` reports model-profile count plus labeled precision, recall, F1, true/false positives, and true/false negatives. These metrics only become meaningful after reviewed labels are collected; Sentinel does not claim accuracy from unlabeled traffic.

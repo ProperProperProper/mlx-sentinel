@@ -33,11 +33,13 @@ class Settings:
         if mode not in {"observe", "shadow", "guard", "enforce"}:
             mode = "guard"
         return cls(
-            model=os.environ.get("MLX_SENTINEL_MODEL", "mlx-community/Qwen3-0.6B-4bit"),
+            model=os.environ.get("MLX_SENTINEL_MODEL", "mlx-community/gpt-oss-20b-MXFP4-Q4"),
             adapter_path=os.environ.get("MLX_SENTINEL_ADAPTER_PATH") or None,
             host=os.environ.get("MLX_SENTINEL_HOST", "127.0.0.1"),
             port=_int("MLX_SENTINEL_PORT", 8081, 1),
-            max_tokens=_int("MLX_SENTINEL_MAX_TOKENS", 512, 1),
+            # Keep the 20B checkpoint bounded on a 16 GB Mac; callers can
+            # request less, but not enough to create an unbounded KV cache.
+            max_tokens=_int("MLX_SENTINEL_MAX_TOKENS", 128, 1),
             mode=mode,
             security_url=os.environ.get("MLX_SENTINEL_SECURITY_URL"),
             policy_path=os.environ.get("MLX_SENTINEL_POLICY_PATH"),
