@@ -1,13 +1,38 @@
 # MLX Sentinel
 
-The managed local service runs in `enforce` mode. It blocks prompt-injection,
-destructive, suspicious-process, invalid-KV, and sensitive-output findings. Its
-policy is defined in `../security/mlx-sentinel-policy.json`; generated text is
-treated as untrusted when it contains instructions that could be fed into an
-agent or used for data exfiltration.
-<img width="1058" height="590" alt="Screenshot 2026-11-13 at 5 18 40 PM" src="https://github.com/user-attachments/assets/928701fa-4c7a-4237-904b-58ecd90bdfab" />
+MLX Sentinel is a local service for MLX-LM inference that reports aggregate KV-cache telemetry and applies configurable prompt, response, and cache policies. It provides an OpenAI-compatible API and a local dashboard. It is designed for Apple Silicon and does not inspect hosted model internals.
 
-True KV-cache analysis and response security for MLX inference on Apple Silicon.
+## Requirements
+
+- macOS on Apple Silicon
+- Python 3.12 for the setup script
+- Rust toolchain only for building or using the optional `rust-guard`
+
+## Quick start
+
+```sh
+./scripts/setup_mlx_sentinel.sh
+source .venv/bin/activate
+.venv/bin/mlx-sentinel-doctor
+python -m mlx_sentinel.server --model mlx-community/gpt-oss-20b-MXFP4-Q4 --port 8081
+```
+
+Open `http://127.0.0.1:8081/`. Configure `MLX_SENTINEL_API_KEY` before allowing access beyond the local machine. The service runs local inference; model downloads and provider terms are outside this repository.
+
+## Architecture and limitations
+
+The service wraps MLX-LM generation, summarizes exposed KV tensors, evaluates configured policies, and returns security metadata. It stores model state and event journals locally. `mlx_lm` does not expose attention probability matrices, so attention statistics are unavailable or optional. Decisions are heuristic signals and should be evaluated against held-out traffic before being used as a security boundary. See [SECURITY.md](SECURITY.md) before deployment.
+
+## Validation
+
+```sh
+python -m pytest
+cargo test --manifest-path rust-guard/Cargo.toml
+```
+
+Python tests need the project dependencies. The Rust test applies to the optional portable guard.
+
+<img width="1058" height="590" alt="Screenshot 2026-11-13 at 5 18 40 PM" src="https://github.com/user-attachments/assets/928701fa-4c7a-4237-904b-58ecd90bdfab" />
 
 MLX Sentinel runs generation through `mlx_lm.generate_step`, inspects the real `KVCache` tensors, computes privacy-preserving aggregate statistics, scores the request and response, and returns an OpenAI-compatible response with security metadata. It also provides a web dashboard and security policy.
 
